@@ -1,6 +1,7 @@
 package com.chamo.controller.remote
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -36,8 +39,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +49,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -63,8 +71,7 @@ fun RemoteScreen(
     onPowerOn: () -> Unit,
     onPowerOff: () -> Unit,
     onLaunchApp: (TvApp) -> Unit,
-    onAddApp: (String, String) -> Unit,
-    onRemoveApp: (TvApp) -> Unit,
+    onToggleApp: (TvApp) -> Unit,
     onSendText: (String) -> Unit,
     onBack: () -> Unit,
     onForget: () -> Unit,
@@ -175,8 +182,7 @@ fun RemoteScreen(
                 onLaunchApp(it)
                 showApps = false
             },
-            onAdd = onAddApp,
-            onRemove = onRemoveApp,
+            onToggle = onToggleApp,
             onDismiss = { showApps = false },
         )
     }
@@ -196,65 +202,118 @@ fun RemoteScreen(
 private fun AppsDialog(
     apps: List<TvApp>,
     onLaunch: (TvApp) -> Unit,
-    onAdd: (String, String) -> Unit,
-    onRemove: (TvApp) -> Unit,
+    onToggle: (TvApp) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    var newId by remember { mutableStateOf("") }
-    var newName by remember { mutableStateOf("") }
+    var editing by remember { mutableStateOf(false) }
+    val chosen = apps.map(TvApp::id).toSet()
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Aplicaciones") },
+        title = { Text(if (editing) "Elegir aplicaciones" else "Aplicaciones") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    // El protocolo no permite preguntarle a la TV que tiene instalado.
-                    "La TV no permite listar sus apps, asi que esta lista la mantienes tu.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-
-                LazyColumn(
-                    modifier = Modifier.heightIn(max = 260.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    items(apps, key = { it.id }) { app ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TextButton(onClick = { onLaunch(app) }) { Text(app.name) }
-                            TextButton(onClick = { onRemove(app) }) { Text("Quitar") }
+                if (editing) {
+                    Text(
+                        // La TV no permite preguntarle que tiene instalado, de ahi el
+                        // catalogo fijo en vez de una lista real del equipo.
+                        "Marca las que uses. Si alguna no esta instalada en la TV, no se abrira.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(AppCatalog.entries, key = { it.id }) { entry ->
+                            val app = TvApp(id = entry.id, name = entry.name)
+                            AppTile(
+                                app = app,
+                                selected = entry.id in chosen,
+                                showSelection = true,
+                                onClick = { onToggle(app) },
+                            )
+                        }
+                    }
+                } else if (apps.isEmpty()) {
+                    Text(
+                        "No hay ninguna app en la lista todavia.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(apps, key = { it.id }) { app ->
+                            AppTile(
+                                app = app,
+                                selected = false,
+                                showSelection = false,
+                                onClick = { onLaunch(app) },
+                            )
                         }
                     }
                 }
-
-                OutlinedTextField(
-                    value = newId,
-                    onValueChange = { newId = it },
-                    label = { Text("Paquete o enlace") },
-                    placeholder = { Text("com.netflix.ninja") },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("Nombre") },
-                    singleLine = true,
-                )
-                TextButton(
-                    onClick = {
-                        onAdd(newId, newName)
-                        newId = ""
-                        newName = ""
-                    },
-                    enabled = newId.isNotBlank(),
-                ) { Text("Anadir a la lista") }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+        confirmButton = {
+            TextButton(onClick = { editing = !editing }) {
+                Text(if (editing) "Listo" else "Editar lista")
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
     )
+}
+
+/** Icono cuadrado con el color de la marca y la inicial de la app. */
+@Composable
+private fun AppTile(
+    app: TvApp,
+    selected: Boolean,
+    showSelection: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(64.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(AppCatalog.colorOf(app))
+                .alpha(if (showSelection && !selected) 0.35f else 1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                AppCatalog.initialOf(app),
+                style = MaterialTheme.typography.headlineMedium,
+                color = Color.White,
+            )
+            if (showSelection && selected) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = "Seleccionada",
+                    tint = Color.White,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(4.dp),
+                )
+            }
+        }
+        Text(
+            app.name,
+            style = MaterialTheme.typography.labelSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
 }
 
 @Composable

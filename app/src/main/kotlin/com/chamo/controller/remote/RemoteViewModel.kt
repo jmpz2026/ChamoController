@@ -205,21 +205,14 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
 
     fun launchApp(app: TvApp) = dispatch(TvCommand.LaunchApp(app.id))
 
-    fun addFavoriteApp(id: String, name: String) {
-        val cleanedId = id.trim()
-        if (cleanedId.isEmpty()) return
-        val app = TvApp(id = cleanedId, name = name.trim().ifEmpty { cleanedId })
-
+    /** Anade o quita la app de la lista del usuario, segun si ya estaba. */
+    fun toggleFavoriteApp(app: TvApp) {
         viewModelScope.launch {
-            val updated = (_uiState.value.favoriteApps.filterNot { it.id == app.id } + app)
-            favoriteApps.save(updated)
-            _uiState.update { it.copy(favoriteApps = updated) }
-        }
-    }
+            val current = _uiState.value.favoriteApps
+            val updated =
+                if (current.any { it.id == app.id }) current.filterNot { it.id == app.id }
+                else current + app
 
-    fun removeFavoriteApp(app: TvApp) {
-        viewModelScope.launch {
-            val updated = _uiState.value.favoriteApps.filterNot { it.id == app.id }
             favoriteApps.save(updated)
             _uiState.update { it.copy(favoriteApps = updated) }
         }

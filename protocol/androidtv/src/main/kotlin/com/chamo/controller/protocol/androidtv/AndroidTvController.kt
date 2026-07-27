@@ -200,7 +200,7 @@ class AndroidTvController(
             is TvCommand.MuteToggle ->
                 requireSession().sendKey(RemoteKeyCode.KEYCODE_VOLUME_MUTE, longPress = false)
 
-            is TvCommand.LaunchApp -> requireSession().launchApp(command.appId)
+            is TvCommand.LaunchApp -> requireSession().launchApp(toAppLink(command.appId))
 
             is TvCommand.Text -> requireSession().sendText(command.text)
 
@@ -240,14 +240,28 @@ class AndroidTvController(
     private fun requireSession(): AndroidTvRemoteSession =
         session ?: throw IOException("No hay sesion abierta con la TV")
 
+    /**
+     * `app_link` espera una URI, no un nombre de paquete pelado. Mandar el paquete tal
+     * cual hace que muchas TVs cierren la sesion en vez de ignorarlo.
+     *
+     * `market://launch?id=<paquete>` lo resuelve el cliente de Play Store del propio
+     * equipo y arranca la actividad principal de esa app; es la forma que funciona en
+     * mas modelos. Si ya viene una URI (deep link), se respeta.
+     */
+    internal fun toAppLink(appId: String): String {
+        val value = appId.trim()
+        return if (value.contains("://")) value else "market://launch?id=$value"
+    }
+
     private fun onEvent(event: SessionEvent) {
         when (event) {
             SessionEvent.Ready -> _state.value = ConnectionState.Connected
             is SessionEvent.Powered -> _tvState.update { it.copy(isOn = event.isOn) }
             is SessionEvent.Volume -> _tvState.update { it.copy(volume = event.info) }
             is SessionEvent.CurrentApp -> _tvState.update { it.copy(currentApp = event.packageName) }
-            is SessionEvent.Failed ->
-                _state.value = ConnectionState.Failed(TvError.Unknown(event.message))
+            // Que la TV rechace un mensaje suelto no significa que la sesion este rota:
+            // marcarla como fallida dejaba la pantalla en error con la conexion viva.
+            is SessionEvent.Failed -> Unit
             // El cierre lo gestiona el bucle de reconexion, que decide si reintentar.
             is SessionEvent.Closed -> Unit
         }

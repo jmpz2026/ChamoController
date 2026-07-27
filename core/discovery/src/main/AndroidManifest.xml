@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+      Android 17 (API 37) exige ACCESS_LOCAL_NETWORK para cualquier socket hacia la LAN,
+      mDNS y SSDP. En Android 16 es opcional. Sin el, TCP da timeout y UDP da EPERM,
+      que es justo el sintoma que se confunde con "no hay TVs en la red".
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Necesario para tomar el MulticastLock que hace falta para SSDP. -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
+</manifest>

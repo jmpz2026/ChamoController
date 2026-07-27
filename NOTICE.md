@@ -33,6 +33,21 @@ Modificaciones aplicadas al vendorizarlos:
 Fuera de esos mensajes de texto, el contenido, campos y numeros de campo no se han
 tocado.
 
+## Iconos de marca
+
+Los archivos `app/src/main/res/drawable/ic_app_*.xml` son glifos de
+[Simple Icons](https://simpleicons.org) (CC0-1.0 para la coleccion), convertidos de SVG
+a vector de Android copiando el `pathData` tal cual, ya que son un unico trazo en
+lienzo 24x24.
+
+Los logotipos en si son **marcas registradas de sus respectivos titulares**. Se incluyen
+unicamente para identificar visualmente cada aplicacion en un proyecto privado y de uso
+personal. No hay afiliacion ni respaldo de ninguna de esas empresas, y esta app no debe
+distribuirse publicamente con ellos.
+
+Disney+ no lleva glifo: fue retirado de Simple Icons a peticion del titular de la marca,
+asi que se dibuja con su inicial sobre el color corporativo.
+
 ## Referencias de implementacion consultadas
 
 - [tronikos/androidtvremote2](https://github.com/tronikos/androidtvremote2) (Apache-2.0),

@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import android.view.HapticFeedbackConstants
 import com.chamo.controller.core.model.Capability
@@ -293,11 +294,22 @@ private fun AppTile(
                 .alpha(if (showSelection && !selected) 0.35f else 1f),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                AppCatalog.initialOf(app),
-                style = MaterialTheme.typography.headlineMedium,
-                color = Color.White,
-            )
+            val icon = AppCatalog.iconOf(app)
+            if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = app.name,
+                    tint = Color.White,
+                    modifier = Modifier.size(34.dp),
+                )
+            } else {
+                // Sin glifo de marca, la inicial sobre el color corporativo.
+                Text(
+                    AppCatalog.initialOf(app),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                )
+            }
             if (showSelection && selected) {
                 Icon(
                     imageVector = Icons.Filled.CheckCircle,

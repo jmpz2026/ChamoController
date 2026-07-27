@@ -77,20 +77,100 @@ class AndroidTvControllerTest {
 
     @Test
     fun `las capacidades reflejan lo que el protocolo puede de verdad`() {
-        val withMac = controllerFor(mac = "1a:2b:3c:4d:5e:6f")
-        val withoutMac = controllerFor(mac = null)
+        val controller = controllerFor(mac = null)
 
-        assertTrue(Capability.KEYS in withMac.capabilities)
-        assertTrue(Capability.POWER_ON_WOL in withMac.capabilities)
-        assertFalse("sin MAC no hay Wake-on-LAN", Capability.POWER_ON_WOL in withoutMac.capabilities)
+        assertTrue(Capability.KEYS in controller.capabilities)
+        assertTrue(Capability.TEXT_INPUT in controller.capabilities)
+        // Se declara aunque aun no se sepa la MAC: se aprende del certificado de la TV
+        // en la primera conexion. Lo que falla entonces es el comando, no la capacidad.
+        assertTrue(Capability.POWER_ON_WOL in controller.capabilities)
         assertFalse(
             "el protocolo no permite fijar volumen absoluto",
-            Capability.VOLUME_ABSOLUTE in withMac.capabilities,
+            Capability.VOLUME_ABSOLUTE in controller.capabilities,
         )
         assertFalse(
             "el protocolo no lista apps",
-            Capability.APP_LIST in withMac.capabilities,
+            Capability.APP_LIST in controller.capabilities,
         )
+        assertFalse(
+            "Android TV no expone puntero",
+            Capability.POINTER in controller.capabilities,
+        )
+    }
+
+    @Test
+    fun `si la TV corta la conexion la sesion se restablece sola`(): Unit = runBlocking {
+        withTimeout(90_000) {
+            FakeAndroidTv().use { tv ->
+                tv.start()
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val device = TvDevice(
+                    id = "fake-reconnect",
+                    name = "TV falsa",
+                    brand = Brand.ANDROID_TV,
+                    host = "127.0.0.1",
+                )
+
+                val virgin = controller(device, credentials = null, tv = tv, scope = scope)
+                virgin.connect()
+                val credentials = virgin.startPairing()
+                    .submitCode(tv.awaitCode())
+                    .getOrThrow() as TvCredentials.ClientCertificate
+                virgin.disconnect()
+
+                val paired = controller(device, credentials, tv, scope)
+                paired.connect()
+                paired.state.first { it is ConnectionState.Connected }
+                assertEquals(1, tv.sessionCount.get())
+
+                // La TV se duerme y tira la conexion.
+                tv.dropConnection()
+
+                paired.state.first { it !is ConnectionState.Connected }
+                paired.state.first { it is ConnectionState.Connected }
+
+                assertTrue(
+                    "deberia haber abierto una segunda sesion",
+                    tv.sessionCount.get() >= 2,
+                )
+
+                paired.disconnect()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `la MAC se aprende del certificado de la TV para el Wake-on-LAN`(): Unit = runBlocking {
+        withTimeout(60_000) {
+            FakeAndroidTv(serverName = "atvremote/darcy/darcy/TV/AA:BB:CC:DD:EE:FF").use { tv ->
+                tv.start()
+                val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+                val device = TvDevice(
+                    id = "fake-mac",
+                    name = "TV falsa",
+                    brand = Brand.ANDROID_TV,
+                    host = "127.0.0.1",
+                    mac = null,
+                )
+
+                val virgin = controller(device, credentials = null, tv = tv, scope = scope)
+                virgin.connect()
+                val credentials = virgin.startPairing()
+                    .submitCode(tv.awaitCode())
+                    .getOrThrow() as TvCredentials.ClientCertificate
+                virgin.disconnect()
+
+                val paired = controller(device, credentials, tv, scope)
+                paired.connect()
+                paired.state.first { it is ConnectionState.Connected }
+
+                assertEquals("aa:bb:cc:dd:ee:ff", paired.device.first { it.mac != null }.mac)
+
+                paired.disconnect()
+                scope.cancel()
+            }
+        }
     }
 
     @Test

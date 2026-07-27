@@ -1,4 +1,4 @@
-package com.chamo.controller.core.discovery
+package com.chamo.controller.core.common
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull

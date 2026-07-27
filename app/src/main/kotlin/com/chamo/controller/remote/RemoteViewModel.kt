@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.chamo.controller.core.data.DeviceRepository
+import com.chamo.controller.core.data.FavoriteAppsStore
 import com.chamo.controller.core.model.Capability
 import com.chamo.controller.core.model.ConnectionState
 import com.chamo.controller.core.model.TvDevice
@@ -12,6 +13,7 @@ import com.chamo.controller.core.model.TvKey
 import com.chamo.controller.core.model.TvState
 import com.chamo.controller.protocol.androidtv.AndroidTvController
 import com.chamo.controller.protocol.api.PairingSession
+import com.chamo.controller.protocol.api.TvApp
 import com.chamo.controller.protocol.api.TvCommand
 import com.chamo.controller.protocol.api.TvController
 import com.chamo.controller.protocol.api.TvCredentials
@@ -28,6 +30,7 @@ data class RemoteUiState(
     val tv: TvState = TvState(),
     val capabilities: Set<Capability> = emptySet(),
     val savedDevices: List<TvDevice> = emptyList(),
+    val favoriteApps: List<TvApp> = emptyList(),
     val pairingInProgress: Boolean = false,
     val pairingError: String? = null,
     val notice: String? = null,
@@ -45,6 +48,7 @@ data class RemoteUiState(
 class RemoteViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = DeviceRepository(application)
+    private val favoriteApps = FavoriteAppsStore(application)
 
     private val _uiState = MutableStateFlow(RemoteUiState())
     val uiState: StateFlow<RemoteUiState> = _uiState.asStateFlow()
@@ -57,6 +61,9 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val saved = repository.load()
             _uiState.update { it.copy(savedDevices = saved.map { record -> record.device }) }
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(favoriteApps = favoriteApps.load()) }
         }
     }
 
@@ -88,6 +95,18 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
         }
         observers += viewModelScope.launch {
             newController.tvState.collect { state -> _uiState.update { it.copy(tv = state) } }
+        }
+        observers += viewModelScope.launch {
+            // El dispositivo se enriquece al conectar (la MAC sale del certificado de la
+            // TV), asi que hay que volver a guardarlo o el Wake-on-LAN se perderia.
+            newController.device.collect { enriched ->
+                _uiState.update { it.copy(device = enriched) }
+                if (enriched.mac != null && enriched.mac != device.mac) {
+                    repository.find(enriched.id)?.let { record ->
+                        repository.save(enriched, record.credentials)
+                    }
+                }
+            }
         }
         viewModelScope.launch { newController.connect() }
     }
@@ -145,6 +164,33 @@ class RemoteViewModel(application: Application) : AndroidViewModel(application) 
     fun mute() = dispatch(TvCommand.MuteToggle)
 
     fun powerOn() = dispatch(TvCommand.PowerOn)
+
+    fun sendText(text: String) {
+        if (text.isEmpty()) return
+        dispatch(TvCommand.Text(text))
+    }
+
+    fun launchApp(app: TvApp) = dispatch(TvCommand.LaunchApp(app.id))
+
+    fun addFavoriteApp(id: String, name: String) {
+        val cleanedId = id.trim()
+        if (cleanedId.isEmpty()) return
+        val app = TvApp(id = cleanedId, name = name.trim().ifEmpty { cleanedId })
+
+        viewModelScope.launch {
+            val updated = (_uiState.value.favoriteApps.filterNot { it.id == app.id } + app)
+            favoriteApps.save(updated)
+            _uiState.update { it.copy(favoriteApps = updated) }
+        }
+    }
+
+    fun removeFavoriteApp(app: TvApp) {
+        viewModelScope.launch {
+            val updated = _uiState.value.favoriteApps.filterNot { it.id == app.id }
+            favoriteApps.save(updated)
+            _uiState.update { it.copy(favoriteApps = updated) }
+        }
+    }
 
     fun powerOff() = dispatch(TvCommand.PowerOff)
 

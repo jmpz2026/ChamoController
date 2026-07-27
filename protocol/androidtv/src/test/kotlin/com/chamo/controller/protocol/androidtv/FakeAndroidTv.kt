@@ -58,6 +58,12 @@ internal class FakeAndroidTv(
     /** Se libera cuando el cliente completa el handshake de la sesion. */
     val sessionReady = CountDownLatch(1)
 
+    /** Cuantas sesiones de control ha aceptado; sirve para ver que hubo reconexion. */
+    val sessionCount = java.util.concurrent.atomic.AtomicInteger(0)
+
+    @Volatile
+    private var remoteSocket: SSLSocket? = null
+
     /** Respuestas a ping recibidas del cliente. */
     val pongs = LinkedBlockingQueue<Int>()
 
@@ -174,8 +180,23 @@ internal class FakeAndroidTv(
 
     // --- Sesion de control (puerto 6466 en una TV real) ---
 
+    /** Corta la sesion de control como haria una TV al dormirse. */
+    fun dropConnection() {
+        runCatching { remoteSocket?.close() }
+    }
+
+    /** Acepta conexiones en bucle: sin esto no se puede probar la reconexion. */
     private fun runRemote() {
-        val socket = remoteServer.accept() as SSLSocket
+        while (!closed) {
+            val socket = runCatching { remoteServer.accept() as SSLSocket }.getOrNull() ?: return
+            remoteSocket = socket
+            sessionCount.incrementAndGet()
+            runCatching { serveRemote(socket) }
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun serveRemote(socket: SSLSocket) {
         socket.use {
             it.startHandshake()
             val input = it.inputStream

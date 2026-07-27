@@ -1,4 +1,4 @@
-package com.chamo.controller.core.discovery
+package com.chamo.controller.core.common
 
 /**
  * Saca la MAC de donde se pueda. Sin MAC no hay Wake-on-LAN, y una TV apagada

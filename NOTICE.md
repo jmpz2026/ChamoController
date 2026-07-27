@@ -16,10 +16,22 @@ Modificaciones aplicadas al vendorizarlos:
 1. Eliminadas las entradas `UNRECOGNIZED = -1;` de los enums. Son un artefacto de la
    generacion con protobufjs y chocan con la constante `UNRECOGNIZED` que protobuf-java
    genera automaticamente para enums proto3.
-2. Anadidas `option java_package` y `option java_multiple_files = true` para generar
-   clases Java con nombres limpios dentro del paquete del modulo.
+2. Anadidas `option java_package`, `option java_multiple_files` y `option
+   java_outer_classname` para generar clases Java con nombres limpios. El
+   `java_outer_classname` es obligatorio en Windows: sin el, protoc genera
+   `Pairingmessage.java` y `PairingMessage.java`, que en un sistema de archivos que
+   ignora mayusculas son el mismo archivo y uno pisa al otro.
+3. Corregidos los mensajes de entrada de texto, que en el proto de origen estaban
+   incompletos porque ese proyecto no implementa `send_text`:
+   - `RemoteEditInfo` tenia solo `insert = 2`; lleva `insert = 1` y
+     `RemoteImeObject text_field_status = 2`.
+   - `RemoteImeBatchEdit.edit_info` es `repeated`.
+   - Anadido `RemoteImeObject`, que faltaba.
+   La version correcta es la de [tronikos/androidtvremote2], que si implementa la
+   entrada de texto y es la que usa Home Assistant.
 
-El contenido de los mensajes, campos y numeros de campo no se ha tocado.
+Fuera de esos mensajes de texto, el contenido, campos y numeros de campo no se han
+tocado.
 
 ## Referencias de implementacion consultadas
 

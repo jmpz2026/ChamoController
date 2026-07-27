@@ -5,6 +5,9 @@ import com.chamo.controller.protocol.androidtv.proto.remote.RemoteAppLinkLaunchR
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteConfigure
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteDeviceInfo
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteDirection
+import com.chamo.controller.protocol.androidtv.proto.remote.RemoteEditInfo
+import com.chamo.controller.protocol.androidtv.proto.remote.RemoteImeBatchEdit
+import com.chamo.controller.protocol.androidtv.proto.remote.RemoteImeObject
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteKeyCode
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteKeyInject
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteMessage
@@ -73,8 +76,20 @@ internal class AndroidTvRemoteSession(
     @Volatile
     private var closed = false
 
+    /** Nombre distinguido del certificado de la TV; de ahi sale su MAC. */
+    @Volatile
+    var serverCommonName: String? = null
+        private set
+
+    /** Contadores de IME que publica la TV; hacen falta para que acepte texto. */
+    @Volatile
+    private var imeCounter = 0
+
+    @Volatile
+    private var imeFieldCounter = 0
+
     suspend fun open() = withContext(dispatcher) {
-        socket = AndroidTvTls.connect(
+        val ssl = AndroidTvTls.connect(
             host = host,
             port = port,
             identity = identity,
@@ -82,6 +97,10 @@ internal class AndroidTvRemoteSession(
             connectTimeoutMillis = connectTimeoutMillis,
             readTimeoutMillis = idleTimeoutMillis,
         )
+        socket = ssl
+        // La MAC de la TV viaja en el CN de su certificado. Es la unica fuente fiable
+        // que tenemos para Wake-on-LAN, y se ve en cada conexion, no solo al emparejar.
+        serverCommonName = AndroidTvTls.serverCertificate(ssl).subjectX500Principal.name
     }
 
     /** Bucle de lectura. Vuelve cuando la sesion se cierra o falla. */
@@ -107,6 +126,36 @@ internal class AndroidTvRemoteSession(
         } else {
             send(keyMessage(key, RemoteDirection.SHORT))
         }
+    }
+
+    /**
+     * Escribe texto en el campo activo de la TV.
+     *
+     * Los contadores no se inventan: la TV los va publicando en sus mensajes de IME y
+     * hay que devolverlos tal cual, o el texto se ignora. Si aun no ha llegado ninguno,
+     * se mandan a cero, que es lo que hace la implementacion de referencia.
+     */
+    suspend fun sendText(text: String) {
+        val caret = (text.length - 1).coerceAtLeast(0)
+        send(
+            RemoteMessage.newBuilder()
+                .setRemoteImeBatchEdit(
+                    RemoteImeBatchEdit.newBuilder()
+                        .setImeCounter(imeCounter)
+                        .setFieldCounter(imeFieldCounter)
+                        .addEditInfo(
+                            RemoteEditInfo.newBuilder()
+                                .setInsert(1)
+                                .setTextFieldStatus(
+                                    RemoteImeObject.newBuilder()
+                                        .setStart(caret)
+                                        .setEnd(caret)
+                                        .setValue(text),
+                                ),
+                        ),
+                )
+                .build(),
+        )
     }
 
     suspend fun launchApp(appLink: String) = send(
@@ -193,10 +242,19 @@ internal class AndroidTvRemoteSession(
                 )
             }
 
-            message.hasRemoteImeKeyInject() ->
+            message.hasRemoteImeBatchEdit() -> {
+                imeCounter = message.remoteImeBatchEdit.imeCounter
+                imeFieldCounter = message.remoteImeBatchEdit.fieldCounter
+            }
+
+            message.hasRemoteImeKeyInject() -> {
+                // Sirve de reserva cuando la TV aun no ha mandado ningun batch edit.
+                imeCounter = message.remoteImeKeyInject.appInfo.counter
+                imeFieldCounter = message.remoteImeKeyInject.textFieldStatus.counterField
                 _events.tryEmit(
                     SessionEvent.CurrentApp(message.remoteImeKeyInject.appInfo.appPackage),
                 )
+            }
 
             // RemoteError.message no es texto: es el RemoteMessage que la TV rechazo.
             message.hasRemoteError() ->

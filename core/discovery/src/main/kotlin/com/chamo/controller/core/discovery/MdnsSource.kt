@@ -6,6 +6,7 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import android.os.ext.SdkExtensions
 import androidx.annotation.RequiresExtension
+import com.chamo.controller.core.common.MacExtractor
 import com.chamo.controller.core.model.DiscoverySource
 import com.chamo.controller.core.model.TvDevice
 import kotlinx.coroutines.channels.awaitClose

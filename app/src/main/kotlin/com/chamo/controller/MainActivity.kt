@@ -88,6 +88,10 @@ private fun ChamoApp(viewModel: RemoteViewModel) {
             onMute = viewModel::mute,
             onPowerOn = viewModel::powerOn,
             onPowerOff = viewModel::powerOff,
+            onLaunchApp = viewModel::launchApp,
+            onAddApp = viewModel::addFavoriteApp,
+            onRemoveApp = viewModel::removeFavoriteApp,
+            onSendText = viewModel::sendText,
             onBack = viewModel::back,
             onForget = viewModel::forgetCurrent,
         )

@@ -1,11 +1,12 @@
 package com.chamo.controller.protocol.androidtv
 
+import com.chamo.controller.core.common.Backoff
+import com.chamo.controller.core.common.MacExtractor
 import com.chamo.controller.core.common.WakeOnLan
 import com.chamo.controller.core.model.Capability
 import com.chamo.controller.core.model.ConnectionState
 import com.chamo.controller.core.model.TvDevice
 import com.chamo.controller.core.model.TvError
-import com.chamo.controller.core.model.TvKey
 import com.chamo.controller.core.model.TvState
 import com.chamo.controller.protocol.api.PairingSession
 import com.chamo.controller.protocol.api.TvApp
@@ -16,21 +17,24 @@ import com.chamo.controller.protocol.androidtv.proto.remote.RemoteDeviceInfo
 import com.chamo.controller.protocol.androidtv.proto.remote.RemoteKeyCode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.security.cert.CertificateException
 import javax.net.ssl.SSLException
 
 /** Adapter de Android TV / Google TV sobre el protocolo Android TV Remote v2. */
 class AndroidTvController(
-    override val device: TvDevice,
+    device: TvDevice,
     private val credentials: TvCredentials.ClientCertificate?,
     private val scope: CoroutineScope,
     private val clientName: String = "ChamoController",
@@ -41,27 +45,38 @@ class AndroidTvController(
     internal val pairingPort: Int = ANDROID_TV_PAIRING_PORT,
 ) : TvController {
 
+    private val _device = MutableStateFlow(device)
+    override val device: StateFlow<TvDevice> = _device.asStateFlow()
+
     private val _state = MutableStateFlow<ConnectionState>(ConnectionState.Disconnected)
     override val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
     private val _tvState = MutableStateFlow(TvState())
     override val tvState: StateFlow<TvState> = _tvState.asStateFlow()
 
-    override val capabilities: Set<Capability> = buildSet {
-        add(Capability.KEYS)
-        add(Capability.VOLUME_RELATIVE)
-        add(Capability.MUTE)
-        add(Capability.APP_LAUNCH)
-        add(Capability.CURRENT_APP)
-        add(Capability.POWER_OFF)
-        if (device.canWakeOnLan) add(Capability.POWER_ON_WOL)
-        // Deliberadamente fuera: VOLUME_ABSOLUTE (la TV informa el nivel pero no acepta
-        // fijarlo), APP_LIST (el protocolo no lista apps), TEXT_INPUT y POINTER (pendientes).
-    }
+    override val capabilities: Set<Capability> = setOf(
+        Capability.KEYS,
+        Capability.VOLUME_RELATIVE,
+        Capability.MUTE,
+        Capability.APP_LAUNCH,
+        Capability.CURRENT_APP,
+        Capability.TEXT_INPUT,
+        Capability.POWER_OFF,
+        // Se declara siempre: la MAC se aprende del certificado en la primera conexion,
+        // asi que para cuando el usuario pueda pulsar el boton ya se conoce.
+        Capability.POWER_ON_WOL,
+        // Fuera a proposito: VOLUME_ABSOLUTE (la TV informa el nivel pero no acepta
+        // fijarlo), APP_LIST (el protocolo no lista apps) y POINTER (no existe).
+    )
 
+    @Volatile
     private var session: AndroidTvRemoteSession? = null
+
     private var pairing: AndroidTvPairingClient? = null
-    private var jobs: MutableList<Job> = mutableListOf()
+    private var connectionLoop: Job? = null
+
+    @Volatile
+    private var shouldStayConnected = false
 
     override suspend fun connect() {
         val stored = credentials
@@ -69,35 +84,91 @@ class AndroidTvController(
             _state.value = ConnectionState.NeedsPairing(requiresCode = true)
             return
         }
+        if (connectionLoop?.isActive == true) return
 
-        _state.value = ConnectionState.Connecting()
+        shouldStayConnected = true
+        connectionLoop = scope.launch { runConnectionLoop(stored) }
+    }
+
+    /**
+     * Mantiene la sesion viva mientras el usuario quiera estar conectado.
+     *
+     * Una TV que se duerme o un corte de WiFi no son un error definitivo: se reintenta
+     * con backoff exponencial hasta 30 s, y al volver la TV la sesion se restablece sola.
+     * Lo que si corta el bucle es una credencial rechazada, porque reintentar eso no
+     * arregla nada: hay que volver a emparejar.
+     */
+    private suspend fun runConnectionLoop(credentials: TvCredentials.ClientCertificate) {
+        val backoff = Backoff()
+
+        while (scope.isActive && shouldStayConnected) {
+            var failure: Throwable? = null
+            try {
+                _state.value = ConnectionState.Connecting(backoff.attempt + 1)
+                runSession(credentials)
+                backoff.reset()
+            } catch (error: Throwable) {
+                failure = error
+            }
+
+            if (!shouldStayConnected) break
+
+            if (failure != null && isAuthFailure(failure)) {
+                _state.value = ConnectionState.Failed(TvError.AuthRejected)
+                shouldStayConnected = false
+                break
+            }
+
+            _state.value = failure
+                ?.let { ConnectionState.Failed(toTvError(it)) }
+                ?: ConnectionState.Disconnected
+
+            delay(backoff.nextDelayMillis())
+        }
+    }
+
+    /** Abre la sesion y no vuelve hasta que se cierra o falla. */
+    private suspend fun runSession(credentials: TvCredentials.ClientCertificate) {
+        val identity = AndroidTvIdentity.fromPkcs12(credentials.pkcs12, credentials.password)
+        val remote = AndroidTvRemoteSession(
+            host = _device.value.host,
+            identity = identity,
+            pinnedServerSha256 = credentials.serverCertificateSha256,
+            deviceInfo = deviceInfo(),
+            port = remotePort,
+        )
+
         try {
-            val identity = AndroidTvIdentity.fromPkcs12(stored.pkcs12, stored.password)
-            val remote = AndroidTvRemoteSession(
-                host = device.host,
-                identity = identity,
-                pinnedServerSha256 = stored.serverCertificateSha256,
-                deviceInfo = deviceInfo(),
-                port = remotePort,
-            )
             remote.open()
             session = remote
+            learnMacAddress(remote)
 
-            // Suscribirse ANTES de arrancar el bucle: los eventos no tienen replay y
+            // Suscribirse antes de arrancar el bucle: los eventos no tienen replay y
             // el "Ready" llega en cuanto la TV manda su RemoteConfigure.
-            jobs += scope.launch { remote.events.collect(::onEvent) }
+            val collector = scope.launch { remote.events.collect(::onEvent) }
             remote.subscriberCount.first { it > 0 }
-            jobs += scope.launch { remote.run() }
-        } catch (e: Throwable) {
-            _state.value = ConnectionState.Failed(toTvError(e))
+            try {
+                remote.run()
+            } finally {
+                collector.cancel()
+            }
+        } finally {
+            session = null
+            remote.close()
         }
+    }
+
+    /** La MAC sale del CN del certificado de la TV; se ve en cada conexion. */
+    private fun learnMacAddress(remote: AndroidTvRemoteSession) {
+        val mac = MacExtractor.fromCertificateCommonName(remote.serverCommonName) ?: return
+        _device.update { if (it.mac == mac) it else it.copy(mac = mac) }
     }
 
     override suspend fun startPairing(): PairingSession {
         disconnect()
         val identity = AndroidTvIdentity.generate(clientName)
         val client = AndroidTvPairingClient(
-            host = device.host,
+            host = _device.value.host,
             identity = identity,
             clientName = clientName,
             serviceName = serviceName,
@@ -131,20 +202,20 @@ class AndroidTvController(
 
             is TvCommand.LaunchApp -> requireSession().launchApp(command.appId)
 
+            is TvCommand.Text -> requireSession().sendText(command.text)
+
             is TvCommand.PowerOff ->
                 requireSession().sendKey(RemoteKeyCode.KEYCODE_POWER, longPress = false)
 
             is TvCommand.PowerOn -> {
-                val mac = device.mac
-                    ?: throw UnsupportedOperationException("Sin MAC no se puede encender por red")
+                val mac = _device.value.mac ?: throw UnsupportedOperationException(
+                    "Aun no se conoce la MAC de esta TV; conectate una vez con ella encendida",
+                )
                 WakeOnLan.send(mac)
             }
 
             is TvCommand.SetVolume ->
                 throw UnsupportedOperationException("El protocolo no permite fijar el volumen")
-
-            is TvCommand.Text ->
-                throw UnsupportedOperationException("Entrada de texto aun no implementada")
 
             is TvCommand.Pointer ->
                 throw UnsupportedOperationException("Android TV no expone puntero")
@@ -156,8 +227,9 @@ class AndroidTvController(
     )
 
     override fun disconnect() {
-        jobs.forEach(Job::cancel)
-        jobs = mutableListOf()
+        shouldStayConnected = false
+        connectionLoop?.cancel()
+        connectionLoop = null
         runCatching { session?.close() }
         session = null
         runCatching { pairing?.close() }
@@ -176,16 +248,19 @@ class AndroidTvController(
             is SessionEvent.CurrentApp -> _tvState.update { it.copy(currentApp = event.packageName) }
             is SessionEvent.Failed ->
                 _state.value = ConnectionState.Failed(TvError.Unknown(event.message))
-            is SessionEvent.Closed -> _state.value = event.cause
-                ?.let { ConnectionState.Failed(toTvError(it)) }
-                ?: ConnectionState.Disconnected
+            // El cierre lo gestiona el bucle de reconexion, que decide si reintentar.
+            is SessionEvent.Closed -> Unit
         }
     }
+
+    private fun isAuthFailure(error: Throwable): Boolean =
+        error is CertificateException || error is SSLException
 
     private fun toTvError(throwable: Throwable): TvError = when (throwable) {
         is BadPairingCodeException -> TvError.BadPairingCode
         is CertificateException, is SSLException -> TvError.AuthRejected
-        is ConnectException, is SocketTimeoutException -> TvError.Unreachable(device.host)
+        is ConnectException, is SocketTimeoutException, is NoRouteToHostException ->
+            TvError.Unreachable(_device.value.host)
         else -> TvError.Unknown(throwable.message, throwable)
     }
 

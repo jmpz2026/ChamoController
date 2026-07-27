@@ -11,3 +11,8 @@ captures/
 *.aab
 *.keystore
 !debug.keystore
+
+# Firma de release: la clave y su contrasena no se versionan jamas.
+# Si se pierden, no se puede publicar una actualizacion de la misma app.
+*.jks
+keystore.properties

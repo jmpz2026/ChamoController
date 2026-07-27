@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
@@ -20,18 +21,28 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +52,7 @@ import android.view.HapticFeedbackConstants
 import com.chamo.controller.core.model.Capability
 import com.chamo.controller.core.model.ConnectionState
 import com.chamo.controller.core.model.TvKey
+import com.chamo.controller.protocol.api.TvApp
 
 @Composable
 fun RemoteScreen(
@@ -50,11 +62,17 @@ fun RemoteScreen(
     onMute: () -> Unit,
     onPowerOn: () -> Unit,
     onPowerOff: () -> Unit,
+    onLaunchApp: (TvApp) -> Unit,
+    onAddApp: (String, String) -> Unit,
+    onRemoveApp: (TvApp) -> Unit,
+    onSendText: (String) -> Unit,
     onBack: () -> Unit,
     onForget: () -> Unit,
 ) {
     val view = LocalView.current
     val enabled = state.isConnected
+    var showApps by remember { mutableStateOf(false) }
+    var showKeyboard by remember { mutableStateOf(false) }
 
     /** Cada pulsacion vibra: sin feedback tactil un mando en pantalla se siente muerto. */
     fun tap(action: () -> Unit) {
@@ -114,15 +132,31 @@ fun RemoteScreen(
 
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             RemoteButton(
-                icon = Icons.Filled.PowerSettingsNew,
-                description = "Apagar",
-                enabled = enabled && Capability.POWER_OFF in state.capabilities,
-            ) { tap { onPowerOff() } }
+                icon = Icons.Filled.Apps,
+                description = "Aplicaciones",
+                enabled = enabled && Capability.APP_LAUNCH in state.capabilities,
+            ) { tap { showApps = true } }
 
-            // Encender no necesita sesion: va por Wake-on-LAN, con la TV apagada.
-            if (Capability.POWER_ON_WOL in state.capabilities) {
-                TextButton(onClick = { tap { onPowerOn() } }) { Text("Encender") }
-            }
+            /*
+             * Un solo boton de encendido, no dos: apaga si hay sesion y enciende por
+             * Wake-on-LAN si no la hay, que es justo cuando la TV esta apagada y no
+             * responde por IP. Por eso sigue activo aunque no haya conexion.
+             */
+            RemoteButton(
+                icon = Icons.Filled.PowerSettingsNew,
+                description = if (enabled) "Apagar" else "Encender",
+                enabled = if (enabled) {
+                    Capability.POWER_OFF in state.capabilities
+                } else {
+                    Capability.POWER_ON_WOL in state.capabilities
+                },
+            ) { tap { if (enabled) onPowerOff() else onPowerOn() } }
+
+            RemoteButton(
+                icon = Icons.Filled.Keyboard,
+                description = "Teclado",
+                enabled = enabled && Capability.TEXT_INPUT in state.capabilities,
+            ) { tap { showKeyboard = true } }
         }
 
         Row(
@@ -133,6 +167,123 @@ fun RemoteScreen(
             TextButton(onClick = onForget) { Text("Olvidar esta TV") }
         }
     }
+
+    if (showApps) {
+        AppsDialog(
+            apps = state.favoriteApps,
+            onLaunch = {
+                onLaunchApp(it)
+                showApps = false
+            },
+            onAdd = onAddApp,
+            onRemove = onRemoveApp,
+            onDismiss = { showApps = false },
+        )
+    }
+
+    if (showKeyboard) {
+        KeyboardDialog(
+            onSend = {
+                onSendText(it)
+                showKeyboard = false
+            },
+            onDismiss = { showKeyboard = false },
+        )
+    }
+}
+
+@Composable
+private fun AppsDialog(
+    apps: List<TvApp>,
+    onLaunch: (TvApp) -> Unit,
+    onAdd: (String, String) -> Unit,
+    onRemove: (TvApp) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var newId by remember { mutableStateOf("") }
+    var newName by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Aplicaciones") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    // El protocolo no permite preguntarle a la TV que tiene instalado.
+                    "La TV no permite listar sus apps, asi que esta lista la mantienes tu.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 260.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(apps, key = { it.id }) { app ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            TextButton(onClick = { onLaunch(app) }) { Text(app.name) }
+                            TextButton(onClick = { onRemove(app) }) { Text("Quitar") }
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = newId,
+                    onValueChange = { newId = it },
+                    label = { Text("Paquete o enlace") },
+                    placeholder = { Text("com.netflix.ninja") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Nombre") },
+                    singleLine = true,
+                )
+                TextButton(
+                    onClick = {
+                        onAdd(newId, newName)
+                        newId = ""
+                        newName = ""
+                    },
+                    enabled = newId.isNotBlank(),
+                ) { Text("Anadir a la lista") }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Cerrar") } },
+    )
+}
+
+@Composable
+private fun KeyboardDialog(onSend: (String) -> Unit, onDismiss: () -> Unit) {
+    var text by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Escribir en la TV") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Texto") },
+                    singleLine = true,
+                )
+                Text(
+                    "Funciona sobre el campo que este activo en la TV. Algunos teclados " +
+                        "de fabricante bloquean la escritura remota.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onSend(text) }, enabled = text.isNotEmpty()) { Text("Enviar") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
 
 @Composable

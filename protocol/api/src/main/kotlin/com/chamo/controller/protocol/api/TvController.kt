@@ -14,7 +14,11 @@ import kotlinx.coroutines.flow.StateFlow
  */
 interface TvController {
 
-    val device: TvDevice
+    /**
+     * Se publica como flujo porque los datos del dispositivo se enriquecen durante la
+     * sesion: la MAC, por ejemplo, no se conoce hasta ver el certificado de la TV.
+     */
+    val device: StateFlow<TvDevice>
 
     val state: StateFlow<ConnectionState>
 

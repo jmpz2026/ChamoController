@@ -71,7 +71,10 @@ private fun ChamoApp(viewModel: RemoteViewModel) {
             savedDevices = state.savedDevices,
         )
 
-        state.needsPairing || state.pairingInProgress -> PairingScreen(
+        // Se queda en emparejamiento hasta que haya credencial de verdad. Antes esto
+        // dependia del estado de conexion, y un fallo al emparejar colaba al usuario
+        // en el mando sin haber emparejado y sin ver el error.
+        !state.hasCredentials -> PairingScreen(
             state = state,
             onStartPairing = viewModel::startPairing,
             onSubmitCode = viewModel::submitCode,

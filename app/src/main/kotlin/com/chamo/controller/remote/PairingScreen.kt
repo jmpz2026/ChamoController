@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -42,12 +43,27 @@ fun PairingScreen(
     ) {
         Text("Emparejar con ${state.device?.name.orEmpty()}", style = MaterialTheme.typography.headlineSmall)
 
+        // El error se pinta antes de cualquier rama: si solo se mostrara mientras el
+        // emparejamiento esta en curso, un fallo al arrancarlo lo dejaria invisible.
+        if (state.pairingError != null) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    state.pairingError,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+        }
+
         if (!state.pairingInProgress) {
             Text(
                 "La TV mostrara un codigo de 6 caracteres en pantalla.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Button(onClick = onStartPairing) { Text("Mostrar codigo en la TV") }
+            Button(onClick = onStartPairing) {
+                Text(if (state.pairingError != null) "Reintentar" else "Mostrar codigo en la TV")
+            }
         } else {
             Text(
                 "Escribe el codigo que aparece en la TV.",
@@ -69,14 +85,6 @@ fun PairingScreen(
                 ),
                 modifier = Modifier.fillMaxWidth(),
             )
-
-            if (state.pairingError != null) {
-                Text(
-                    state.pairingError,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
 
             Button(
                 onClick = { onSubmitCode(code) },

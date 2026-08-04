@@ -113,19 +113,17 @@ actor TlsChannel {
     /// Conecta y completa el handshake. Vuelve cuando la TV ya acepta mensajes.
     func connect() async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            var resumed = false
+            let once = OnceFlag()
             connection.stateUpdateHandler = { state in
-                guard !resumed else { return }
                 switch state {
                 case .ready:
-                    resumed = true
-                    continuation.resume()
+                    if once.claim() { continuation.resume() }
                 case let .failed(error):
-                    resumed = true
-                    continuation.resume(throwing: Self.translate(error))
+                    if once.claim() { continuation.resume(throwing: Self.translate(error)) }
                 case .cancelled:
-                    resumed = true
-                    continuation.resume(throwing: AndroidTvError.io("Conexion cancelada"))
+                    if once.claim() {
+                        continuation.resume(throwing: AndroidTvError.io("Conexion cancelada"))
+                    }
                 default:
                     break
                 }

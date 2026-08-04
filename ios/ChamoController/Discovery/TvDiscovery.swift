@@ -115,11 +115,10 @@ final class TvDiscovery: ObservableObject {
     private func resolveAddress(of endpoint: NWEndpoint) async -> String? {
         await withCheckedContinuation { continuation in
             let connection = NWConnection(to: endpoint, using: .tcp)
-            var finished = false
+            let once = OnceFlag()
 
-            let finish: (String?) -> Void = { host in
-                guard !finished else { return }
-                finished = true
+            let finish: @Sendable (String?) -> Void = { host in
+                guard once.claim() else { return }
                 connection.cancel()
                 continuation.resume(returning: host)
             }
@@ -145,7 +144,9 @@ final class TvDiscovery: ObservableObject {
         }
     }
 
-    private static func ipv4String(_ host: NWEndpoint.Host) -> String? {
+    /// `nonisolated` porque se llama desde el callback de `NWConnection`, que corre en su
+    /// propia cola y no en el hilo principal donde vive esta clase.
+    nonisolated private static func ipv4String(_ host: NWEndpoint.Host) -> String? {
         switch host {
         case let .ipv4(address):
             // La descripcion trae el sufijo de interfaz ("192.168.1.5%en0").
@@ -198,7 +199,7 @@ final class TvDiscovery: ObservableObject {
         }
     }
 
-    private static func isOpen(host: String, timeout: TimeInterval = 0.6) async -> Bool {
+    nonisolated private static func isOpen(host: String, timeout: TimeInterval = 0.6) async -> Bool {
         await withCheckedContinuation { continuation in
             let options = NWProtocolTCP.Options()
             options.connectionTimeout = 1
@@ -210,10 +211,9 @@ final class TvDiscovery: ObservableObject {
                 port: NWEndpoint.Port(rawValue: androidTvRemotePort)!,
                 using: parameters
             )
-            var finished = false
-            let finish: (Bool) -> Void = { open in
-                guard !finished else { return }
-                finished = true
+            let once = OnceFlag()
+            let finish: @Sendable (Bool) -> Void = { open in
+                guard once.claim() else { return }
                 connection.cancel()
                 continuation.resume(returning: open)
             }

@@ -1,0 +1,5 @@
+# Lo genera XcodeGen a partir de project.yml; versionarlo solo trae conflictos.
+*.xcodeproj/
+*.xcworkspace/
+DerivedData/
+.DS_Store

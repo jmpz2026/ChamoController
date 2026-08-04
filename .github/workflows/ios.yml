@@ -1,0 +1,102 @@
+name: iOS
+
+# Compila la app de iPhone en un runner de macOS, porque no hay Mac a mano.
+# Produce una IPA SIN FIRMAR: se firma luego en Windows con Sideloadly o AltStore,
+# usando un Apple ID gratuito. Ver ios/SIDELOAD.md.
+on:
+  push:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios.yml"
+  pull_request:
+    paths:
+      - "ios/**"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version de Xcode
+        run: xcodebuild -version
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Generar el proyecto
+        working-directory: ios
+        run: xcodegen generate
+
+      # Sin certificado no se puede firmar, pero para compilar no hace falta:
+      # la firma la pone Sideloadly al instalar.
+      - name: Compilar (sin firmar)
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project ChamoController.xcodeproj \
+            -scheme ChamoController \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_ENTITLEMENTS="" \
+            build
+
+      - name: Empaquetar la IPA
+        working-directory: ios
+        run: |
+          APP="build/Build/Products/Release-iphoneos/ChamoController.app"
+          test -d "$APP" || { echo "No se genero el .app"; exit 1; }
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qry ChamoController-unsigned.ipa Payload
+          ls -lh ChamoController-unsigned.ipa
+
+      - name: Publicar la IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChamoController-unsigned-ipa
+          path: ios/ChamoController-unsigned.ipa
+          retention-days: 30
+
+  test:
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Instalar XcodeGen
+        run: brew install xcodegen
+
+      - name: Generar el proyecto
+        working-directory: ios
+        run: xcodegen generate
+
+      # El simulador concreto cambia con cada imagen del runner, asi que se coge el
+      # primero disponible en vez de fijar un modelo que puede desaparecer.
+      - name: Elegir simulador
+        id: simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j \
+            | jq -r '[.devices[][] | select(.isAvailable == true)] | .[0].udid')
+          test -n "$UDID" || { echo "No hay simuladores disponibles"; exit 1; }
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl list devices available | head -20
+
+      - name: Tests unitarios
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project ChamoController.xcodeproj \
+            -scheme ChamoController \
+            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            CODE_SIGNING_ALLOWED=NO

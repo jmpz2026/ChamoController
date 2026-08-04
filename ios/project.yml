@@ -1,0 +1,61 @@
+# Proyecto para XcodeGen: `brew install xcodegen && xcodegen generate` en esta carpeta.
+#
+# Se versiona el yml y no el .xcodeproj porque el .pbxproj es ilegible en un diff y
+# genera conflictos en cuanto se toca un archivo.
+name: ChamoController
+
+options:
+  bundleIdPrefix: com.chamo
+  deploymentTarget:
+    # 15.0 cubre el iPhone SE de 1a generacion (tope iOS 15.8) y el 8 Plus (16.7).
+    iOS: "15.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_TEAM: ""
+
+targets:
+  ChamoController:
+    type: application
+    platform: iOS
+    sources:
+      - path: ChamoController
+    info:
+      path: ChamoController/App/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chamo.controller
+        PRODUCT_NAME: ChamoController
+        INFOPLIST_FILE: ChamoController/App/Info.plist
+        CODE_SIGN_STYLE: Automatic
+        ENABLE_BITCODE: NO
+
+  ChamoControllerTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: ChamoControllerTests
+    dependencies:
+      - target: ChamoController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chamo.controller.tests
+
+# El esquema se declara a mano para que `xcodebuild test` encuentre los tests: el
+# esquema que XcodeGen genera por defecto para la app no los incluye.
+schemes:
+  ChamoController:
+    build:
+      targets:
+        ChamoController: all
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - ChamoControllerTests
+    archive:
+      config: Release

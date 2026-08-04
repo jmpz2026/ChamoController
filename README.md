@@ -27,9 +27,20 @@ servidor de TV falso con TLS mutuo real.
 > Aviso: lo que toca hardware (mDNS, multicast, Keystore, emparejamiento contra una TV
 > real) todavía no se ha ejecutado en un teléfono físico.
 
+## Version para iPhone
+
+En [`ios/`](ios/README.md) hay una app nativa de iOS en Swift + SwiftUI que habla el
+mismo protocolo, pensada para iPhone SE (1ª gen) y 8 Plus (deployment target iOS 15).
+No comparte código con la de Android: las piezas gordas (TLS mutuo, generación del
+certificado, protobuf) son API de plataforma en ambos lados, así que compartir salía más
+caro que reescribir.
+
+Escrita en Windows y **todavía sin compilar**: hace falta un Mac con Xcode.
+
 ## Arquitectura
 
 ```
+ios/                  App nativa de iPhone (Swift + SwiftUI), sin dependencias
 app/                  UI Compose: descubrimiento, emparejamiento, mando
 core/model            TvDevice, Brand, Capability, TvKey, ConnectionState
 core/common           Backoff exponencial, Wake-on-LAN        (JVM puro)

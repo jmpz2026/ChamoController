@@ -233,7 +233,7 @@ final class AndroidTvController: ObservableObject {
     /// `market://launch?id=<paquete>` lo resuelve el cliente de Play Store del propio
     /// equipo y arranca la actividad principal de esa app; es la forma que funciona en
     /// mas modelos. Si ya viene una URI (deep link), se respeta.
-    static func appLink(for appId: String) -> String {
+    nonisolated static func appLink(for appId: String) -> String {
         let value = appId.trimmingCharacters(in: .whitespacesAndNewlines)
         return value.contains("://") ? value : "market://launch?id=\(value)"
     }
